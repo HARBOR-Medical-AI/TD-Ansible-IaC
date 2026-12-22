@@ -1,0 +1,29 @@
+---
+- name: Check the settings and the cluster
+  ansible.builtin.import_tasks: preflight.yml
+  tags: [always]
+
+- name: Prepare the namespace
+  ansible.builtin.import_tasks: namespace.yml
+  tags: [namespace]
+
+- name: Prepare the shared storage
+  ansible.builtin.import_tasks: storage.yml
+  tags: [storage]
+
+- name: Load or generate the credentials
+  ansible.builtin.import_tasks: credentials.yml
+  tags: [backend]
+
+- name: Deploy the backend
+  ansible.builtin.import_tasks: backend.yml
+  tags: [backend]
+
+- name: Deploy the web UI
+  ansible.builtin.import_tasks: ui.yml
+  when: chris_ui_enabled | bool
+  tags: [ui]
+
+- name: Verify the deployment
+  ansible.builtin.import_tasks: verify.yml
+  tags: [verify]

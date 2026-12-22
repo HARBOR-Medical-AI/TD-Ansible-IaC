@@ -1,0 +1,66 @@
+---
+# A new NFS export belongs to root, and pods run as an arbitrary UID in group 0.
+# This is the only thing that runs as root, and its rights are removed afterwards.
+- name: Hand the volume to the namespace's UID
+  block:
+    - name: Run the preparation Job
+      kubernetes.core.k8s:
+        state: present
+        template: storebase-prepare.yml.j2
+
+    - name: Wait for the preparation Job
+      kubernetes.core.k8s_info:
+        api_version: batch/v1
+        kind: Job
+        name: "{{ chris_storebase_claim }}-prepare"
+        namespace: "{{ chris_namespace }}"
+      register: chris_prepare_job
+      until: >-
+        (chris_prepare_job.resources[0].status.conditions | default([])
+         | selectattr('status', 'equalto', 'True') | map(attribute='type')
+         | intersect(['Complete', 'Failed'])) | length > 0
+      retries: 60
+      delay: 5
+
+    - name: Check that it succeeded
+      ansible.builtin.assert:
+        that: chris_prepare_job.resources[0].status.succeeded | default(0) | int > 0
+        quiet: true
+
+    - name: Remember that the volume is prepared
+      kubernetes.core.k8s:
+        state: patched
+        definition:
+          apiVersion: v1
+          kind: PersistentVolumeClaim
+          metadata:
+            name: "{{ chris_storebase_claim }}"
+            namespace: "{{ chris_namespace }}"
+            annotations: "{{ {chris_storebase_prepared_annotation: chris_namespace_uid} }}"
+
+  rescue:
+    - name: Collect the events of the namespace
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Event
+        namespace: "{{ chris_namespace }}"
+        field_selectors: [type=Warning]
+      register: chris_prepare_events
+
+    - name: Explain what went wrong
+      ansible.builtin.fail:
+        msg: >-
+          The shared volume could not be mounted or prepared. Most often the workers cannot
+          reach the NFS ports (TCP 111, 2048-2050; UDP 111, 2048) of the mount target.
+          Recent warnings: {{ (chris_prepare_events.resources | map(attribute='message')
+          | unique | list)[-5:] | join(' // ') }}
+
+  always:
+    - name: Remove the Job and its rights
+      kubernetes.core.k8s:
+        state: absent
+        template: storebase-prepare.yml.j2
+        delete_options:
+          propagationPolicy: Foreground
+        wait: true
+        wait_timeout: 120

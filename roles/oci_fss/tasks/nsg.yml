@@ -1,0 +1,51 @@
+---
+- name: Create the network security group for the mount target
+  oracle.oci.oci_network_security_group:
+    compartment_id: "{{ oci_fss_compartment_id }}"
+    vcn_id: "{{ oci_fss_subnet.subnets[0].vcn_id }}"
+    display_name: "{{ oci_fss_name }}-nfs"
+    freeform_tags: "{{ oci_fss_freeform_tags }}"
+    key_by: [compartment_id, vcn_id, display_name]
+    state: present
+  register: oci_fss_nsg
+
+- name: Read its current rules
+  oracle.oci.oci_network_security_group_security_rule_facts:
+    network_security_group_id: "{{ oci_fss_nsg.network_security_group.id }}"
+    direction: INGRESS
+  register: oci_fss_nsg_rules
+
+# TCP 111 and 2048-2050, UDP 111 and 2048:
+# https://docs.oracle.com/iaas/Content/File/Tasks/securitylistsfilestorage.htm
+- name: Allow NFS from the networks that have no rules yet
+  oracle.oci.oci_network_security_group_security_rule_actions:
+    network_security_group_id: "{{ oci_fss_nsg.network_security_group.id }}"
+    action: add
+    security_rules:
+      - direction: INGRESS
+        description: "{{ oci_fss_name }} rpcbind"
+        protocol: "6"
+        source: "{{ item }}"
+        source_type: CIDR_BLOCK
+        tcp_options: {destination_port_range: {min: 111, max: 111}}
+      - direction: INGRESS
+        description: "{{ oci_fss_name }} nfs"
+        protocol: "6"
+        source: "{{ item }}"
+        source_type: CIDR_BLOCK
+        tcp_options: {destination_port_range: {min: 2048, max: 2050}}
+      - direction: INGRESS
+        description: "{{ oci_fss_name }} rpcbind"
+        protocol: "17"
+        source: "{{ item }}"
+        source_type: CIDR_BLOCK
+        udp_options: {destination_port_range: {min: 111, max: 111}}
+      - direction: INGRESS
+        description: "{{ oci_fss_name }} mountd"
+        protocol: "17"
+        source: "{{ item }}"
+        source_type: CIDR_BLOCK
+        udp_options: {destination_port_range: {min: 2048, max: 2048}}
+  loop: >-
+    {{ oci_fss_client_cidrs
+       | difference(oci_fss_nsg_rules.network_security_group_security_rules | map(attribute='source') | list) }}

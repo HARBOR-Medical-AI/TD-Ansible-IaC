@@ -1,0 +1,104 @@
+---
+# --- Cluster access -----------------------------------------------------------
+# Empty: use KUBECONFIG (or ~/.kube/config) and its current context.
+chris_kubeconfig: ""
+chris_kube_context: ""
+
+# --- Release ------------------------------------------------------------------
+chris_namespace: chris
+chris_release: chris
+chris_chart_repo: https://harbor-medical-ai.github.io/charts
+# The chart pins matching CUBE and pfcon images, so upgrade ChRIS by changing this.
+chris_chart_version: 1.2.0
+chris_deploy_timeout: 25m
+# Merged over the generated values. Anything from the chart's values.yaml may go here.
+chris_extra_values: {}
+
+# --- Hostnames and TLS --------------------------------------------------------
+# Empty: chris-api.<apps domain> and chris.<apps domain>.
+chris_api_host: ""
+chris_ui_host: ""
+# OpenShift Route tls section. For your own certificate add certificate, key and caCertificate.
+chris_route_tls:
+  termination: edge
+  insecureEdgeTerminationPolicy: Redirect
+# HAProxy closes a slower response than this; uploads and downloads can be large.
+chris_route_timeout: 30m
+
+# --- Shared file storage (ReadWriteMany) --------------------------------------
+# Give one of these. The oci_fss role sets the first.
+# A PersistentVolume source, for example {nfs: {server: 10.0.0.5, path: /chris}}.
+chris_storebase_pv_source: {}
+# A StorageClass that can provision ReadWriteMany volumes.
+chris_storebase_storage_class: ""
+# FSS and NFS do not enforce this size, a dynamic StorageClass usually does.
+chris_storebase_size: 1Ti
+# Make the volume writable to the namespace's UID with a short-lived root Job.
+# Turn off if the volume is writable already or the cluster forbids the anyuid SCC.
+chris_storebase_prepare: true
+chris_storebase_prepare_image: registry.access.redhat.com/ubi9/ubi-minimal:latest
+
+# --- Block storage (ReadWriteOnce) for PostgreSQL and RabbitMQ ----------------
+# Empty: the cluster's default StorageClass.
+chris_block_storage_class: ""
+chris_postgres_size: 50Gi
+chris_rabbitmq_size: 50Gi
+chris_postgres_resources:
+  requests: {cpu: 500m, memory: 1Gi}
+  limits: {memory: 2Gi}
+
+# --- Credentials --------------------------------------------------------------
+# Empty: generated once and kept in the Secret <release>-credentials.
+# Letters and digits only, because some of them end up in URLs.
+chris_superuser_password: ""
+chris_django_secret_key: ""
+chris_postgres_password: ""
+chris_postgres_admin_password: ""
+chris_rabbitmq_password: ""
+chris_rabbitmq_erlang_cookie: ""
+chris_pfcon_password: ""
+chris_pfcon_secret_key: ""
+# Registry logins, as in the "auths" of a Docker config: {registry: {username, password}}.
+chris_registry_auths: {}
+# Set to false to see the Helm values and output when debugging. They contain passwords.
+chris_no_log: true
+
+# --- Backend ------------------------------------------------------------------
+chris_server_replicas: 1
+# Anyone who can reach the API could sign up if this were true.
+chris_allow_signup: false
+# Plugins CUBE itself relies on. Chart 1.2.0 points at the wrong numbers on this server
+# (1, 2 and 3 are other plugins there now), so the right ones are listed here.
+chris_core_plugins:
+  - https://cube.chrisproject.org/api/v1/plugins/45/   # pl-dircopy 3.0.0
+  - https://cube.chrisproject.org/api/v1/plugins/169/  # pl-tsdircopy 2.0.0
+  - https://cube.chrisproject.org/api/v1/plugins/168/  # pl-topologicalcopy 2.0.0
+# Origins besides the web UI that may call the API from a browser.
+chris_extra_cors_origins: []
+# Accept traffic only from this namespace and the OpenShift router.
+chris_network_policy: true
+# PFDCM, the PACS bridge. Its API has no login of its own, so it is not given a Route.
+chris_pfdcm_enabled: false
+
+# --- Web UI -------------------------------------------------------------------
+chris_ui_enabled: true
+chris_ui_release: chris-ui
+chris_ui_chart_version: 1.0.0-alpha.2
+# Empty: the image the chart pins.
+chris_ui_image_tag: ""
+chris_ui_replicas: 2
+# Only needed for the UI's older PACS pages, which call PFDCM from the browser.
+chris_ui_pfdcm_url: https://pfdcm.invalid
+
+# --- Verification -------------------------------------------------------------
+# Upload a file and run pl-dircopy on it: proves that plugin Jobs and storage work.
+chris_smoke_test: true
+chris_verify_tls: true
+# Tries, ten seconds apart, before the API must answer through its Route.
+chris_verify_retries: 30
+# CA bundle for the Routes. Empty: the system's CAs plus the cluster's own ingress CA.
+chris_verify_ca_file: ""
+
+# --- Teardown -----------------------------------------------------------------
+chris_delete_data: false
+chris_delete_confirm: ""

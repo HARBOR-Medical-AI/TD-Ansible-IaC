@@ -1,0 +1,77 @@
+---
+# Inherits the uri defaults of verify.yml. Exercises what a health check cannot: CUBE writes
+# to the shared volume, pfcon creates a Job, the SCC admits it and its output comes back.
+- name: Run pl-dircopy on a small file
+  vars:
+    chris_smoke_dir: home/chris/uploads/ansible-smoke-test
+  block:
+    # Written out by hand because recent ansible-core versions send form-multipart without
+    # a Content-Length, and Django then sees an empty form.
+    - name: Upload a file
+      ansible.builtin.uri:
+        url: "{{ chris_api_url }}userfiles/"
+        method: POST
+        headers:
+          Accept: application/json
+          Content-Type: multipart/form-data; boundary=chris-smoke-test
+        body_format: raw
+        body: "{{ chris_smoke_body | join(chris_smoke_crlf) }}"
+        status_code: 201
+      register: chris_smoke_file
+      vars:
+        # As a variable, because Jinja rewrites line ends and escapes inside an expression.
+        chris_smoke_crlf: "\r\n"
+        chris_smoke_body:
+          - --chris-smoke-test
+          - 'Content-Disposition: form-data; name="upload_path"'
+          - ""
+          - "{{ chris_smoke_dir }}/{{ now(utc=true).strftime('%Y%m%dT%H%M%S') }}.txt"
+          - --chris-smoke-test
+          - 'Content-Disposition: form-data; name="fname"; filename="smoke.txt"'
+          - "Content-Type: text/plain"
+          - ""
+          - "Written by the ChRIS deployment playbook"
+          - --chris-smoke-test--
+          - ""
+
+    - name: Start the plugin
+      ansible.builtin.uri:
+        url: "{{ chris_api_url }}plugins/{{ chris_dircopy.json.results[0].id }}/instances/"
+        method: POST
+        body_format: json
+        body:
+          dir: "{{ chris_smoke_dir }}"
+          title: ansible-smoke-test
+        status_code: 201
+      register: chris_smoke_run
+
+    - name: Wait for it to finish
+      ansible.builtin.uri:
+        url: "{{ chris_api_url }}plugins/instances/{{ chris_smoke_run.json.id }}/"
+      register: chris_smoke_status
+      until: chris_smoke_status.json.status | default('') in ['finishedSuccessfully', 'finishedWithError', 'cancelled']
+      retries: 60
+      delay: 10
+
+    - name: Check that it succeeded
+      ansible.builtin.assert:
+        that: chris_smoke_status.json.status == 'finishedSuccessfully'
+        fail_msg: >-
+          pl-dircopy ended as {{ chris_smoke_status.json.status }}. Look at
+          "oc logs -n {{ chris_namespace }} deploy/{{ chris_release }}-pfcon" and at the Jobs of the namespace.
+        success_msg: ChRIS ran a plugin end to end.
+
+  always:
+    - name: Delete the test feed
+      ansible.builtin.uri:
+        url: "{{ chris_api_url }}{{ chris_smoke_run.json.feed_id }}/"
+        method: DELETE
+        status_code: [202, 204]
+      when: chris_smoke_run.json.feed_id is defined
+
+    - name: Delete the test file
+      ansible.builtin.uri:
+        url: "{{ chris_api_url }}userfiles/{{ chris_smoke_file.json.id }}/"
+        method: DELETE
+        status_code: [202, 204]
+      when: chris_smoke_file.json.id is defined

@@ -1,0 +1,4 @@
+.ansible/
+*.retry
+vault.yml
+.vault-pass

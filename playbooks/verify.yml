@@ -1,0 +1,13 @@
+---
+- name: Check a ChRIS deployment and run one plugin end to end
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Check the cluster
+      ansible.builtin.include_role:
+        name: chris
+        tasks_from: preflight.yml
+    - name: Verify ChRIS
+      ansible.builtin.include_role:
+        name: chris
+        tasks_from: verify.yml

@@ -1,0 +1,23 @@
+---
+# Required: oci_fss_compartment_id, oci_fss_availability_domain, oci_fss_subnet_id.
+oci_fss_compartment_id: ""
+oci_fss_availability_domain: ""
+oci_fss_subnet_id: ""
+
+oci_fss_name: chris-storebase
+oci_fss_export_path: /chris-storebase
+# Customer-managed Vault key. Empty: encrypted at rest with an Oracle-managed key.
+oci_fss_kms_key_id: ""
+# CIDRs allowed to mount the export, on top of the mount target's own subnet.
+oci_fss_extra_client_cidrs: []
+# Create a network security group that opens the NFS ports to those CIDRs.
+oci_fss_manage_nsg: true
+oci_fss_freeform_tags:
+  application: chris
+  managed-by: ansible
+
+# Authentication, as in the OCI CLI. On an OCI instance, use auth type instance_principal.
+oci_fss_config_file: ~/.oci/config
+oci_fss_config_profile: DEFAULT
+oci_fss_auth_type: api_key
+oci_fss_region: ""

@@ -1,0 +1,36 @@
+---
+- name: Deploy the backend
+  environment: "{{ chris_cluster_env }}"
+  block:
+    - name: Install or upgrade the ChRIS chart
+      kubernetes.core.helm:
+        name: "{{ chris_release }}"
+        release_namespace: "{{ chris_namespace }}"
+        chart_ref: chris
+        chart_repo_url: "{{ chris_chart_repo }}"
+        chart_version: "{{ chris_chart_version }}"
+        release_values: >-
+          {{ lookup('ansible.builtin.template', 'chris-values.yml.j2') | from_yaml
+             | combine(chris_extra_values, recursive=true) }}
+        # Chart 1.2.0 lists PFCON_USER and PFCON_PASSWORD twice in one init container.
+        # Server-side apply, the default from Helm 4, rejects that; Helm 3 has no such option.
+        server_side: "{{ 'false' if chris_helm.stdout is search('v4\\.') else omit }}"
+        wait: true
+        timeout: "{{ chris_deploy_timeout }}"
+      no_log: "{{ chris_no_log | bool }}"
+
+    # The chart has no value for Route annotations. Helm leaves this one alone.
+    - name: Allow long uploads and downloads
+      kubernetes.core.k8s:
+        state: patched
+        definition:
+          apiVersion: route.openshift.io/v1
+          kind: Route
+          metadata:
+            name: "{{ chris_release }}"
+            namespace: "{{ chris_namespace }}"
+            annotations:
+              haproxy.router.openshift.io/timeout: "{{ chris_route_timeout }}"
+  rescue:
+    - name: Report which pods are not ready
+      ansible.builtin.include_tasks: diagnose.yml

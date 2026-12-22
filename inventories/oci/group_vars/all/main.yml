@@ -1,0 +1,30 @@
+---
+# Settings for this deployment. Every other option, with its default, is in
+# roles/chris/defaults/main.yml and roles/oci_fss/defaults/main.yml.
+
+# --- Cluster access -----------------------------------------------------------
+# Leave empty to use your current KUBECONFIG and context.
+chris_kubeconfig: ""
+chris_kube_context: ""
+
+# --- OCI File Storage: the ReadWriteMany volume ChRIS and its plugin jobs share
+oci_fss_manage: true
+oci_fss_compartment_id: "ocid1.compartment.oc1..CHANGEME"
+oci_fss_availability_domain: "CHANGEME"      # e.g. Uocm:US-ASHBURN-AD-1
+# Subnet for the mount target. On clusters built with Oracle's stack: "private_ocp".
+oci_fss_subnet_id: "ocid1.subnet.oc1..CHANGEME"
+# Other subnets with worker nodes, e.g. "private_bare_metal" (10.0.32.0/20).
+oci_fss_extra_client_cidrs: []
+# Profile in ~/.oci/config.
+oci_fss_config_profile: DEFAULT
+
+# --- ChRIS --------------------------------------------------------------------
+chris_namespace: chris
+# RWO class for PostgreSQL and RabbitMQ. OCI block volumes are at least 50 GB.
+chris_block_storage_class: oci-bv
+chris_postgres_size: 50Gi
+chris_rabbitmq_size: 50Gi
+
+# Default: chris-api.<apps domain> and chris.<apps domain>.
+# chris_api_host: chris-api.example.org
+# chris_ui_host: chris.example.org

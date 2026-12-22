@@ -1,0 +1,53 @@
+---
+- name: Check that shared storage is configured
+  ansible.builtin.assert:
+    that: (chris_storebase_pv_source | length > 0) != (chris_storebase_storage_class | length > 0)
+    fail_msg: >-
+      Set exactly one of chris_storebase_pv_source and chris_storebase_storage_class. On OCI,
+      oci_fss_manage=true sets the first (run with the "storage" tag, which includes it).
+    quiet: true
+
+- name: Prepare the shared storage
+  environment: "{{ chris_cluster_env }}"
+  block:
+    - name: Create the PersistentVolume
+      kubernetes.core.k8s:
+        state: present
+        template: storebase-pv.yml.j2
+      when: chris_storebase_pv_source | length > 0
+
+    - name: Create the PersistentVolumeClaim
+      kubernetes.core.k8s:
+        state: present
+        template: storebase-pvc.yml.j2
+
+    # The first UID of the range is the one restricted-v2 gives every pod here.
+    - name: Wait for OpenShift to assign the namespace a UID range
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Namespace
+        name: "{{ chris_namespace }}"
+      register: chris_namespace_info
+      until: >-
+        'openshift.io/sa.scc.uid-range' in
+        (chris_namespace_info.resources[0].metadata.annotations | default({}))
+      retries: 12
+      delay: 5
+
+    - name: Read the claim
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: PersistentVolumeClaim
+        name: "{{ chris_storebase_claim }}"
+        namespace: "{{ chris_namespace }}"
+      register: chris_storebase_info
+
+    - name: Make the volume writable to ChRIS
+      ansible.builtin.include_tasks: storage_prepare.yml
+      vars:
+        chris_namespace_uid: >-
+          {{ chris_namespace_info.resources[0].metadata.annotations['openshift.io/sa.scc.uid-range'].split('/')[0] }}
+      when:
+        - chris_storebase_prepare | bool
+        - (chris_storebase_info.resources[0].metadata.annotations | default({})).get(chris_storebase_prepared_annotation)
+          != chris_namespace_uid

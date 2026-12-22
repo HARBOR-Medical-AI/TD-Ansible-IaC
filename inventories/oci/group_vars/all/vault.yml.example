@@ -1,0 +1,14 @@
+---
+# Optional. Copy to vault.yml and encrypt it: ansible-vault encrypt vault.yml
+# Credentials left out are generated on the first run and kept in the
+# "<release>-credentials" Secret. Use letters and digits only.
+
+# chris_superuser_password: ""
+# chris_postgres_password: ""
+
+# Docker Hub limits anonymous pulls, and a cluster behind one NAT gateway shares
+# that limit. Recommended:
+# chris_registry_auths:
+#   https://index.docker.io/v1/:
+#     username: myuser
+#     password: dckr_pat_xxx

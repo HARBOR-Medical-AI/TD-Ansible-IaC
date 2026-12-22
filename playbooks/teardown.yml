@@ -1,0 +1,19 @@
+---
+# Default: uninstall the applications; keep the namespace, credentials and data.
+# To delete the data as well:
+#   -e chris_delete_data=true -e chris_delete_confirm=<namespace>
+- name: Remove ChRIS from OpenShift
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Uninstall ChRIS
+      ansible.builtin.include_role:
+        name: chris
+        tasks_from: absent.yml
+    - name: Delete the shared file system in OCI
+      ansible.builtin.include_role:
+        name: oci_fss
+        tasks_from: absent.yml
+      when:
+        - oci_fss_manage | default(false) | bool
+        - chris_delete_data | default(false) | bool

@@ -1,0 +1,42 @@
+---
+# OpenShift Local (crc): a single-node cluster on your own machine, for testing only.
+chris_kubeconfig: ~/.crc/machines/crc/kubeconfig
+
+# No OCI here. Everything uses the cluster's built-in storage class, which keeps each
+# volume in a directory on its one node, so it can be shared between pods.
+oci_fss_manage: false
+chris_storebase_storage_class: crc-csi-hostpath-provisioner
+chris_block_storage_class: crc-csi-hostpath-provisioner
+# The driver refuses claims larger than the virtual machine's disk.
+chris_storebase_size: 20Gi
+chris_postgres_size: 5Gi
+chris_rabbitmq_size: 2Gi
+
+chris_deploy_timeout: 45m
+chris_ui_replicas: 1
+
+# Reserve less CPU, so that OpenShift, ChRIS and a plugin fit on 8 CPUs. Limits stay as they are.
+chris_postgres_resources:
+  requests: {cpu: 100m, memory: 512Mi}
+  limits: {memory: 2Gi}
+chris_extra_values:
+  cube:
+    server:
+      resources: {requests: {cpu: 100m, memory: 1Gi}}
+    workerMains:
+      resources: {requests: {cpu: 100m, memory: 512Mi}}
+    workerPeriodic:
+      resources: {requests: {cpu: 50m}}
+  rabbitmq:
+    resourcesPreset: none
+    resources:
+      requests: {cpu: 100m, memory: 512Mi}
+      limits: {memory: 1Gi}
+  nats:
+    resourcesPreset: none
+    resources:
+      requests: {cpu: 50m, memory: 64Mi}
+      limits: {memory: 256Mi}
+  pfcon:
+    pfcon:
+      resources: {requests: {cpu: 100m}}

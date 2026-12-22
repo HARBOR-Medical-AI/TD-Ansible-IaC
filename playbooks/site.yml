@@ -1,0 +1,14 @@
+---
+- name: Deploy ChRIS on OpenShift
+  hosts: localhost
+  gather_facts: false
+  pre_tasks:
+    - name: Create the shared file system in OCI
+      ansible.builtin.include_role:
+        name: oci_fss
+        apply:
+          tags: [oci]
+      when: oci_fss_manage | default(false) | bool
+      tags: [oci, storage]
+  roles:
+    - role: chris

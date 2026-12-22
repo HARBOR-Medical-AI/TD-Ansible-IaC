@@ -1,0 +1,64 @@
+{% set pull = [{'name': chris_pull_secret}] if chris_registry_auths else [] %}
+{% set origins = (['https://' ~ chris_ui_fqdn] if chris_ui_enabled | bool else []) + chris_extra_cors_origins %}
+---
+global:
+  defaultStorageClass: {{ chris_block_storage_class | to_json }}
+  imagePullSecrets: {{ pull | to_json }}
+  # restricted-v2 assigns the UID and fsGroup.
+  compatibility:
+    openshift:
+      adaptSecurityContext: auto
+
+imagePullSecrets: {{ pull | to_json }}
+
+route:
+  enabled: true
+  host: {{ chris_api_fqdn }}
+  tls: {{ chris_route_tls | to_json }}
+
+cube:
+  plugins: {{ chris_core_plugins | to_json }}
+  config:
+    DISABLE_USER_ACCOUNT_CREATION: "{{ 'false' if chris_allow_signup | bool else 'true' }}"
+    # The Route ends TLS. Without this header CUBE hands out http:// links, which a
+    # browser on an https:// page refuses to follow.
+    DJANGO_SECURE_PROXY_SSL_HEADER: "HTTP_X_FORWARDED_PROTO,https"
+    # The router checks the Host header; probes and pfcon use pod and Service names.
+    DJANGO_ALLOWED_HOSTS: "*"
+    DJANGO_CORS_ALLOW_ALL_ORIGINS: "false"
+    DJANGO_CORS_ALLOWED_ORIGINS: {{ origins | join(',') | to_json }}
+  secrets:
+    CHRIS_SUPERUSER_PASSWORD: {{ chris_credentials.superuser_password | to_json }}
+    DJANGO_SECRET_KEY: {{ chris_credentials.django_secret_key | to_json }}
+  server:
+    replicas: {{ chris_server_replicas }}
+
+postgresql:
+  auth:
+    password: {{ chris_credentials.postgres_password | to_json }}
+    postgresPassword: {{ chris_credentials.postgres_admin_password | to_json }}
+  primary:
+    resources: {{ chris_postgres_resources | to_json }}
+    persistence:
+      size: {{ chris_postgres_size }}
+
+rabbitmq:
+  auth:
+    password: {{ chris_credentials.rabbitmq_password | to_json }}
+    erlangCookie: {{ chris_credentials.rabbitmq_erlang_cookie | to_json }}
+  persistence:
+    size: {{ chris_rabbitmq_size }}
+
+pfcon:
+  imagePullSecrets: {{ pull | to_json }}
+  password: {{ chris_credentials.pfcon_password | to_json }}
+  pfcon:
+    secretKey: {{ chris_credentials.pfcon_secret_key | to_json }}
+  jobs:
+    imagePullSecrets: {{ pull | map(attribute='name') | list | to_json }}
+  storage:
+    existingClaim: {{ chris_storebase_claim }}
+
+pfdcm:
+  enabled: {{ chris_pfdcm_enabled | bool | to_json }}
+  imagePullSecrets: {{ pull | to_json }}

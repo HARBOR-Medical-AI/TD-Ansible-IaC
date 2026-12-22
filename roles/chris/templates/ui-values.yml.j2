@@ -1,0 +1,14 @@
+---
+cubeUrl: https://{{ chris_api_fqdn }}/api/v1/
+pfdcmUrl: {{ chris_ui_pfdcm_url }}
+replicaCount: {{ chris_ui_replicas }}
+image:
+  tag: {{ chris_ui_image_tag | to_json }}
+imagePullSecrets: {{ ([{'name': chris_pull_secret}] if chris_registry_auths else []) | to_json }}
+route:
+  enabled: true
+  host: {{ chris_ui_fqdn }}
+  tls: {{ chris_route_tls | to_json }}
+resources:
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {memory: 256Mi}

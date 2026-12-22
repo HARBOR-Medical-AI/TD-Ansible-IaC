@@ -1,0 +1,90 @@
+---
+- name: Check the OCI settings
+  ansible.builtin.assert:
+    that:
+      - oci_fss_compartment_id is match('^ocid1\\.(compartment|tenancy)\\.')
+      - oci_fss_subnet_id is match('^ocid1\\.subnet\\.')
+      - oci_fss_availability_domain | length > 0
+      - "'CHANGEME' not in oci_fss_compartment_id ~ oci_fss_subnet_id ~ oci_fss_availability_domain"
+      - oci_fss_export_path is match('^/[A-Za-z0-9._/-]+$')
+    fail_msg: >-
+      Set oci_fss_compartment_id, oci_fss_subnet_id and oci_fss_availability_domain in the
+      inventory, or set oci_fss_manage=false and supply your own ReadWriteMany storage.
+    quiet: true
+
+- name: Create the OCI resources
+  environment: "{{ oci_fss_env }}"
+  vars:
+    oci_fss_env: >-
+      {{ {'OCI_CONFIG_FILE': oci_fss_config_file | expanduser,
+          'OCI_CONFIG_PROFILE': oci_fss_config_profile,
+          'OCI_ANSIBLE_AUTH_TYPE': oci_fss_auth_type}
+         | combine({'OCI_REGION': oci_fss_region} if oci_fss_region else {}) }}
+  block:
+    - name: Look up the subnet
+      oracle.oci.oci_network_subnet_facts:
+        subnet_id: "{{ oci_fss_subnet_id }}"
+      register: oci_fss_subnet
+
+    - name: Work out which networks may mount the file system
+      ansible.builtin.set_fact:
+        oci_fss_client_cidrs: >-
+          {{ ([oci_fss_subnet.subnets[0].cidr_block] + oci_fss_extra_client_cidrs) | unique }}
+
+    - name: Open the NFS ports
+      ansible.builtin.include_tasks: nsg.yml
+      when: oci_fss_manage_nsg | bool
+
+    - name: Create the file system
+      oracle.oci.oci_file_storage_file_system:
+        compartment_id: "{{ oci_fss_compartment_id }}"
+        availability_domain: "{{ oci_fss_availability_domain }}"
+        display_name: "{{ oci_fss_name }}"
+        kms_key_id: "{{ oci_fss_kms_key_id or omit }}"
+        freeform_tags: "{{ oci_fss_freeform_tags }}"
+        key_by: [compartment_id, availability_domain, display_name]
+        state: present
+      register: oci_fss_fs
+
+    - name: Create the mount target
+      oracle.oci.oci_file_storage_mount_target:
+        compartment_id: "{{ oci_fss_compartment_id }}"
+        availability_domain: "{{ oci_fss_availability_domain }}"
+        subnet_id: "{{ oci_fss_subnet_id }}"
+        display_name: "{{ oci_fss_name }}"
+        nsg_ids: "{{ [oci_fss_nsg.network_security_group.id] if oci_fss_manage_nsg | bool else omit }}"
+        freeform_tags: "{{ oci_fss_freeform_tags }}"
+        key_by: [compartment_id, availability_domain, subnet_id, display_name]
+        state: present
+      register: oci_fss_mt
+
+    - name: Export the file system to the worker networks only
+      oracle.oci.oci_file_storage_export:
+        export_set_id: "{{ oci_fss_mt.mount_target.export_set_id }}"
+        file_system_id: "{{ oci_fss_fs.file_system.id }}"
+        path: "{{ oci_fss_export_path }}"
+        export_options: "{{ oci_fss_export_options }}"
+        key_by: [export_set_id, file_system_id, path]
+        state: present
+      vars:
+        oci_fss_export_options: >-
+          {%- set out = [] -%}
+          {%- for cidr in oci_fss_client_cidrs -%}
+          {%- set _ = out.append({'source': cidr, 'access': 'READ_WRITE',
+                                  'identity_squash': 'NONE',
+                                  'require_privileged_source_port': true}) -%}
+          {%- endfor -%}
+          {{ out }}
+
+    - name: Look up the mount target's address
+      oracle.oci.oci_network_private_ip_facts:
+        private_ip_id: "{{ oci_fss_mt.mount_target.private_ip_ids[0] }}"
+      register: oci_fss_ip
+
+# The chris role turns this into a PersistentVolume.
+- name: Hand the volume over to the ChRIS role  # noqa: var-naming[no-role-prefix]
+  ansible.builtin.set_fact:
+    chris_storebase_pv_source:
+      csi:
+        driver: fss.csi.oraclecloud.com
+        volumeHandle: "{{ oci_fss_fs.file_system.id }}:{{ oci_fss_ip.private_ips[0].ip_address }}:{{ oci_fss_export_path }}"

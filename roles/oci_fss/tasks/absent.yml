@@ -1,0 +1,83 @@
+---
+- name: Check the confirmation
+  ansible.builtin.assert:
+    that: chris_delete_confirm | default('') == chris_namespace
+    fail_msg: "This deletes the file system and every ChRIS file in it. Pass -e chris_delete_confirm={{ chris_namespace }}"
+    quiet: true
+
+- name: Delete the OCI resources
+  environment: "{{ oci_fss_env }}"
+  vars:
+    oci_fss_env: >-
+      {{ {'OCI_CONFIG_FILE': oci_fss_config_file | expanduser,
+          'OCI_CONFIG_PROFILE': oci_fss_config_profile,
+          'OCI_ANSIBLE_AUTH_TYPE': oci_fss_auth_type}
+         | combine({'OCI_REGION': oci_fss_region} if oci_fss_region else {}) }}
+  block:
+    - name: Find the file system
+      oracle.oci.oci_file_storage_file_system_facts:
+        compartment_id: "{{ oci_fss_compartment_id }}"
+        availability_domain: "{{ oci_fss_availability_domain }}"
+        display_name: "{{ oci_fss_name }}"
+        lifecycle_state: ACTIVE
+      register: oci_fss_found_fs
+
+    - name: Find the mount target
+      oracle.oci.oci_file_storage_mount_target_facts:
+        compartment_id: "{{ oci_fss_compartment_id }}"
+        availability_domain: "{{ oci_fss_availability_domain }}"
+        display_name: "{{ oci_fss_name }}"
+        lifecycle_state: ACTIVE
+      register: oci_fss_found_mt
+
+    - name: Refuse to guess between several resources of the same name
+      ansible.builtin.assert:
+        that:
+          - oci_fss_found_fs.file_systems | length <= 1
+          - oci_fss_found_mt.mount_targets | length <= 1
+        fail_msg: "More than one file system or mount target is named {{ oci_fss_name }}. Delete the right one by hand."
+        quiet: true
+
+    - name: Find the exports of the file system
+      oracle.oci.oci_file_storage_export_facts:
+        compartment_id: "{{ oci_fss_compartment_id }}"
+        file_system_id: "{{ item.id }}"
+        lifecycle_state: ACTIVE
+      loop: "{{ oci_fss_found_fs.file_systems }}"
+      loop_control: {label: "{{ item.display_name }}"}
+      register: oci_fss_found_exports
+
+    - name: Delete the exports
+      oracle.oci.oci_file_storage_export:
+        export_id: "{{ item.id }}"
+        state: absent
+      loop: "{{ oci_fss_found_exports.results | map(attribute='exports') | flatten }}"
+      loop_control: {label: "{{ item.path }}"}
+
+    - name: Delete the mount target
+      oracle.oci.oci_file_storage_mount_target:
+        mount_target_id: "{{ item.id }}"
+        state: absent
+      loop: "{{ oci_fss_found_mt.mount_targets }}"
+      loop_control: {label: "{{ item.display_name }}"}
+
+    - name: Delete the file system
+      oracle.oci.oci_file_storage_file_system:
+        file_system_id: "{{ item.id }}"
+        state: absent
+      loop: "{{ oci_fss_found_fs.file_systems }}"
+      loop_control: {label: "{{ item.display_name }}"}
+
+    - name: Find the network security group
+      oracle.oci.oci_network_security_group_facts:
+        compartment_id: "{{ oci_fss_compartment_id }}"
+        display_name: "{{ oci_fss_name }}-nfs"
+      register: oci_fss_found_nsg
+      when: oci_fss_manage_nsg | bool
+
+    - name: Delete the network security group
+      oracle.oci.oci_network_security_group:
+        network_security_group_id: "{{ item.id }}"
+        state: absent
+      loop: "{{ oci_fss_found_nsg.network_security_groups | default([]) }}"
+      loop_control: {label: "{{ item.display_name }}"}

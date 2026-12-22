@@ -1,0 +1,64 @@
+{% set name = chris_storebase_claim ~ '-prepare' %}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ name }}
+  namespace: {{ chris_namespace }}
+  labels: {{ chris_labels | to_json }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ name }}
+  namespace: {{ chris_namespace }}
+  labels: {{ chris_labels | to_json }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:openshift:scc:anyuid
+subjects:
+  - kind: ServiceAccount
+    name: {{ name }}
+    namespace: {{ chris_namespace }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ name }}
+  namespace: {{ chris_namespace }}
+  labels: {{ chris_labels | to_json }}
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 280
+  template:
+    metadata:
+      labels: {{ chris_labels | to_json }}
+      annotations:
+        openshift.io/required-scc: anyuid
+    spec:
+      serviceAccountName: {{ name }}
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext:
+        runAsUser: 0
+      containers:
+        - name: prepare
+          image: {{ chris_storebase_prepare_image }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            # Only the top directory: ChRIS creates everything below it.
+            - |
+              chown {{ chris_namespace_uid }}:0 /storebase
+              chmod 2770 /storebase
+              ls -ldn /storebase
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - name: storebase
+              mountPath: /storebase
+      volumes:
+        - name: storebase
+          persistentVolumeClaim:
+            claimName: {{ chris_storebase_claim }}

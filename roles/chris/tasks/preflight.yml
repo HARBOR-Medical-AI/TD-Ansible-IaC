@@ -1,0 +1,74 @@
+---
+- name: Check the settings
+  ansible.builtin.assert:
+    that:
+      - chris_namespace is match('^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$')
+      - chris_release is match('^[a-z]([-a-z0-9]{0,28}[a-z0-9])?$')
+      - chris_ui_release != chris_release
+      - "'chris' in chris_release"
+    fail_msg: >-
+      chris_namespace and chris_release must be valid Kubernetes names, chris_release must
+      contain "chris" (the chart's Service names depend on it) and differ from chris_ui_release.
+    quiet: true
+
+- name: Check that Helm is installed
+  ansible.builtin.command: helm version --short
+  register: chris_helm
+  changed_when: false
+  check_mode: false
+
+- name: Query the cluster
+  environment: "{{ chris_cluster_env }}"
+  block:
+    - name: Read the OpenShift version
+      kubernetes.core.k8s_info:
+        api_version: config.openshift.io/v1
+        kind: ClusterVersion
+        name: version
+      register: chris_cluster_version
+
+    - name: Check that this is OpenShift 4
+      ansible.builtin.assert:
+        that: chris_cluster_version.resources | length == 1
+        fail_msg: "No ClusterVersion found. Check that KUBECONFIG points to an OpenShift 4 cluster and that you may read it."
+        success_msg: "OpenShift {{ (chris_cluster_version.resources[0].status.desired | default({})).version | default('4') }}"
+
+    - name: Read the cluster's ingress domain
+      kubernetes.core.k8s_info:
+        api_version: config.openshift.io/v1
+        kind: Ingress
+        name: cluster
+      register: chris_cluster_ingress
+
+    - name: Read the storage classes
+      kubernetes.core.k8s_info:
+        api_version: storage.k8s.io/v1
+        kind: StorageClass
+      register: chris_storage_classes
+
+- name: Set the hostnames
+  ansible.builtin.set_fact:
+    chris_api_fqdn: "{{ chris_api_host or 'chris-api.' ~ chris_apps_domain }}"
+    chris_ui_fqdn: "{{ chris_ui_host or 'chris.' ~ chris_apps_domain }}"
+  vars:
+    chris_apps_domain: "{{ chris_cluster_ingress.resources[0].spec.domain }}"
+
+- name: List the storage classes
+  ansible.builtin.set_fact:
+    chris_storage_class_names: "{{ chris_storage_classes.resources | map(attribute='metadata.name') | list }}"
+    # Annotation names contain dots, which rules out selectattr.
+    chris_has_default_storage_class: >-
+      {{ chris_storage_classes.resources | map(attribute='metadata.annotations', default={}) | map('dict2items') | flatten
+         | selectattr('key', 'equalto', 'storageclass.kubernetes.io/is-default-class')
+         | selectattr('value', 'equalto', 'true') | list | length > 0 }}
+
+- name: Check the block storage class
+  ansible.builtin.assert:
+    that: >-
+      chris_block_storage_class in chris_storage_class_names
+      or (not chris_block_storage_class and chris_has_default_storage_class | bool)
+    fail_msg: >-
+      {{ 'StorageClass ' ~ chris_block_storage_class ~ ' does not exist.' if chris_block_storage_class
+         else 'The cluster has no default StorageClass; set chris_block_storage_class.' }}
+      Available: {{ chris_storage_class_names | join(', ') }}
+    quiet: true

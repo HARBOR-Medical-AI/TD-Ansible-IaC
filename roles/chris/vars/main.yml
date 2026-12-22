@@ -1,0 +1,29 @@
+---
+chris_cluster_env: >-
+  {{ ({'KUBECONFIG': chris_kubeconfig | expanduser, 'K8S_AUTH_KUBECONFIG': chris_kubeconfig | expanduser}
+      if chris_kubeconfig else {})
+     | combine({'K8S_AUTH_CONTEXT': chris_kube_context} if chris_kube_context else {}) }}
+
+# The chart mounts "<release>-storebase" in the CUBE pods whatever
+# pfcon.storage.existingClaim says, so the claim must have this name.
+chris_storebase_claim: "{{ chris_release }}-storebase"
+chris_storebase_pv_name: "{{ chris_namespace }}-{{ chris_release }}-storebase"
+chris_storebase_prepared_annotation: chrisproject.org/storebase-prepared-for-uid
+chris_credentials_secret: "{{ chris_release }}-credentials"
+chris_pull_secret: "{{ chris_release }}-registry"
+chris_labels:
+  app.kubernetes.io/part-of: chris
+  app.kubernetes.io/managed-by: ansible
+
+# Keys of the credentials Secret: the value from the inventory, if any, and the
+# length to generate. "fixed" ones cannot be changed by redeploying, because the
+# service stored them in its volume on first start.
+chris_credential_specs:
+  superuser_password: {value: "{{ chris_superuser_password }}", length: 24, fixed: false}
+  django_secret_key: {value: "{{ chris_django_secret_key }}", length: 50, fixed: false}
+  postgres_password: {value: "{{ chris_postgres_password }}", length: 32, fixed: true}
+  postgres_admin_password: {value: "{{ chris_postgres_admin_password }}", length: 32, fixed: true}
+  rabbitmq_password: {value: "{{ chris_rabbitmq_password }}", length: 32, fixed: true}
+  rabbitmq_erlang_cookie: {value: "{{ chris_rabbitmq_erlang_cookie }}", length: 32, fixed: true}
+  pfcon_password: {value: "{{ chris_pfcon_password }}", length: 32, fixed: false}
+  pfcon_secret_key: {value: "{{ chris_pfcon_secret_key }}", length: 32, fixed: false}

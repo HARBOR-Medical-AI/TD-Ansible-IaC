@@ -1,0 +1,41 @@
+---
+- name: Check the confirmation
+  ansible.builtin.assert:
+    that: not chris_delete_data | bool or chris_delete_confirm == chris_namespace
+    fail_msg: >-
+      chris_delete_data deletes the database, the credentials and the namespace.
+      To go ahead pass -e chris_delete_confirm={{ chris_namespace }}
+    quiet: true
+
+- name: Remove ChRIS
+  environment: "{{ chris_cluster_env }}"
+  block:
+    - name: Uninstall the Helm releases
+      kubernetes.core.helm:
+        name: "{{ item }}"
+        release_namespace: "{{ chris_namespace }}"
+        state: absent
+        wait: true
+      loop:
+        - "{{ chris_ui_release }}"
+        - "{{ chris_release }}"
+
+    - name: Delete the namespace with its volumes and credentials
+      kubernetes.core.k8s:
+        state: absent
+        api_version: v1
+        kind: Namespace
+        name: "{{ chris_namespace }}"
+        wait: true
+        wait_timeout: 600
+      when: chris_delete_data | bool
+
+    # Retained, so the files stay on the file system until that is deleted.
+    - name: Delete the PersistentVolume object
+      kubernetes.core.k8s:
+        state: absent
+        api_version: v1
+        kind: PersistentVolume
+        name: "{{ chris_storebase_pv_name }}"
+        wait: true
+      when: chris_delete_data | bool

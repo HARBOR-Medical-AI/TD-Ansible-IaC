@@ -1,0 +1,18 @@
+---
+- name: Deploy the web UI
+  environment: "{{ chris_cluster_env }}"
+  block:
+    - name: Install or upgrade the ChRIS_ui chart
+      kubernetes.core.helm:
+        name: "{{ chris_ui_release }}"
+        release_namespace: "{{ chris_namespace }}"
+        chart_ref: chris-ui
+        chart_repo_url: "{{ chris_chart_repo }}"
+        chart_version: "{{ chris_ui_chart_version }}"
+        release_values: "{{ lookup('ansible.builtin.template', 'ui-values.yml.j2') | from_yaml }}"
+        wait: true
+        timeout: 10m
+      no_log: "{{ chris_route_tls.key is defined and chris_no_log | bool }}"
+  rescue:
+    - name: Report which pods are not ready
+      ansible.builtin.include_tasks: diagnose.yml

@@ -1,0 +1,26 @@
+---
+- name: Prepare the namespace
+  environment: "{{ chris_cluster_env }}"
+  block:
+    - name: Create the namespace
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: "{{ chris_namespace }}"
+            labels:
+              app.kubernetes.io/part-of: chris
+
+    - name: Restrict who can connect to the pods
+      kubernetes.core.k8s:
+        state: "{{ 'present' if chris_network_policy | bool else 'absent' }}"
+        template: networkpolicy.yml.j2
+
+    - name: Store the registry logins
+      kubernetes.core.k8s:
+        state: present
+        template: registry-secret.yml.j2
+      no_log: true
+      when: chris_registry_auths | length > 0

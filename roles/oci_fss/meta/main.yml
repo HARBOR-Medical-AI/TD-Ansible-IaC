@@ -1,0 +1,7 @@
+---
+galaxy_info:
+  author: ChRIS deployment team
+  description: OCI File Storage for the volume shared by ChRIS and its plugin jobs
+  license: MIT
+  min_ansible_version: "2.17"
+dependencies: []

@@ -1,0 +1,33 @@
+---
+- name: Read the pods
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Pod
+    namespace: "{{ chris_namespace }}"
+  register: chris_pods
+
+- name: Read the warnings
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Event
+    namespace: "{{ chris_namespace }}"
+    field_selectors: [type=Warning]
+  register: chris_events
+
+- name: Stop with the evidence
+  ansible.builtin.fail:
+    msg:
+      failed_task: "{{ ansible_failed_task.name | default('unknown') }}"
+      hint: "If this says nothing useful, run again with -e chris_no_log=false (shows passwords)."
+      waiting_containers: >-
+        {%- set out = [] -%}
+        {%- for pod in chris_pods.resources -%}
+        {%- for c in pod.status.initContainerStatuses | default([]) + pod.status.containerStatuses | default([]) -%}
+        {%- set w = (c.state | default({})).waiting | default({}) -%}
+        {%- if w.reason | default('PodInitializing') not in ['PodInitializing', 'ContainerCreating'] -%}
+        {%- set _ = out.append(pod.metadata.name ~ '/' ~ c.name ~ ': ' ~ w.reason ~ ' ' ~ w.message | default('')) -%}
+        {%- endif -%}
+        {%- endfor -%}
+        {%- endfor -%}
+        {{ out }}
+      warnings: "{{ (chris_events.resources | map(attribute='message') | unique | list)[-10:] }}"

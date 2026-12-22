@@ -1,0 +1,130 @@
+---
+- name: Prepare to call the API
+  environment: "{{ chris_cluster_env }}"
+  block:
+    - name: Read the admin password
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: "{{ chris_credentials_secret }}"
+        namespace: "{{ chris_namespace }}"
+      register: chris_verify_secret
+      no_log: true
+
+    - name: Read the cluster's ingress CA
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: ConfigMap
+        name: default-ingress-cert
+        namespace: openshift-config-managed
+      register: chris_ingress_ca
+      when: not chris_verify_ca_file
+
+- name: Check the running service
+  vars:
+    chris_verify_password: "{{ chris_verify_secret.resources[0].data.superuser_password | b64decode }}"
+    chris_api_url: "https://{{ chris_api_fqdn }}/api/v1/"
+  module_defaults:
+    ansible.builtin.uri:
+      validate_certs: "{{ chris_verify_tls | bool }}"
+      ca_path: "{{ chris_verify_ca_file or chris_ca_bundle.path }}"
+      headers:
+        Accept: application/json
+      url_username: chris
+      url_password: "{{ chris_verify_password }}"
+      force_basic_auth: true
+      timeout: 60
+  block:
+    - name: Create a temporary CA bundle
+      ansible.builtin.tempfile:
+        prefix: chris-ca-
+        suffix: .pem
+      register: chris_ca_bundle
+      changed_when: false
+      check_mode: false
+
+    - name: Fill the CA bundle
+      ansible.builtin.copy:
+        dest: "{{ chris_ca_bundle.path }}"
+        mode: "0600"
+        content: |
+          {{ lookup('ansible.builtin.file', chris_system_ca, errors='ignore') if chris_system_ca else '' }}
+          {{ ((chris_ingress_ca.resources | default([], true) | first | default({})).data | default({})).get('ca-bundle.crt', '') }}
+      vars:
+        chris_system_ca: >-
+          {{ lookup('ansible.builtin.first_found',
+                    ['/etc/pki/tls/certs/ca-bundle.crt', '/etc/ssl/certs/ca-certificates.crt', '/etc/ssl/cert.pem'],
+                    errors='ignore') }}
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Wait for the API to answer through its Route
+      ansible.builtin.uri:
+        url: "{{ chris_api_url }}"
+      register: chris_api
+      until: chris_api.status == 200
+      retries: "{{ chris_verify_retries }}"
+      delay: 10
+
+    - name: Look for the core plugins
+      ansible.builtin.uri:
+        url: "{{ chris_api_url }}plugins/search/?name_exact={{ item }}"
+      loop: [pl-dircopy, pl-tsdircopy, pl-topologicalcopy]
+      register: chris_core_found
+
+    - name: Check that the core plugins are registered
+      ansible.builtin.assert:
+        that: chris_missing_plugins | length == 0
+        fail_msg: >-
+          Not registered: {{ chris_missing_plugins | join(', ') }}. Check that the addresses in
+          chris_core_plugins still belong to these plugins.
+        quiet: true
+      vars:
+        chris_missing_plugins: "{{ chris_core_found.results | selectattr('json.count', 'equalto', 0) | map(attribute='item') | list }}"
+
+    - name: Remember pl-dircopy for the tests below
+      ansible.builtin.set_fact:
+        chris_dircopy: "{{ chris_core_found.results[0] }}"
+
+    # Shows that DJANGO_SECURE_PROXY_SSL_HEADER works.
+    - name: Check that the API returns https links
+      ansible.builtin.assert:
+        that: chris_dircopy.json.results[0].url is match('https://')
+        fail_msg: "CUBE returned {{ chris_dircopy.json.results[0].url | default('no url') }}; browsers will block it."
+        quiet: true
+
+    - name: Check that the web UI answers
+      ansible.builtin.uri:
+        url: "https://{{ chris_ui_fqdn }}/"
+        force_basic_auth: false
+        url_username: "{{ omit }}"
+        url_password: "{{ omit }}"
+        headers: {}
+      register: chris_ui_page
+      until: chris_ui_page.status == 200
+      retries: 12
+      delay: 5
+      when: chris_ui_enabled | bool
+
+    - name: Run a plugin end to end
+      ansible.builtin.include_tasks: smoke.yml
+      when: chris_smoke_test | bool
+
+  always:
+    - name: Remove the temporary CA bundle
+      ansible.builtin.file:
+        path: "{{ chris_ca_bundle.path }}"
+        state: absent
+      changed_when: false
+      when: chris_ca_bundle.path is defined
+
+- name: Show how to log in
+  ansible.builtin.debug:
+    msg:
+      - "Web UI: {{ 'https://' ~ chris_ui_fqdn if chris_ui_enabled | bool else 'not deployed' }}"
+      - "API:    https://{{ chris_api_fqdn }}/api/v1/"
+      - "User:   chris"
+      - >-
+        Password: oc get secret -n {{ chris_namespace }} {{ chris_credentials_secret }}
+        -o jsonpath='{.data.superuser_password}' | base64 -d
