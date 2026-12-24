@@ -465,8 +465,10 @@ Agree these with your security team before connecting to a clinical PACS.
   Keep `chris_orthanc_route` off outside OpenShift Local, and never load real patient data into it.
 - Orthanc's images live on their own volumes (`chris_orthanc_storage_size`, default 10 Gi). Turning
   `chris_orthanc_enabled` off later deletes them.
-- PFDCM has **no login**. With `chris_pfdcm_route`, anyone who can reach that address can query
-  your PACS and pull studies into ChRIS. Keep it off outside OpenShift Local until an
+- PFDCM has **no login**, and its maintainers have noted that it passes request values to a shell
+  (linked from [charts#45](https://github.com/HARBOR-Medical-AI/charts/issues/45)). With
+  `chris_pfdcm_route`, anyone who can reach that address can query your PACS, pull studies into
+  ChRIS, and possibly run commands in the PFDCM pod. Keep it off outside OpenShift Local until an
   authenticating proxy (for example OpenShift's OAuth proxy) sits in front of it.
 - The playbook creates the PFDCM Route itself (`chris-pfdcm-ui`). The chart's `pfdcm.route` makes
   two Routes for one address, one of them to a Service that does not exist.

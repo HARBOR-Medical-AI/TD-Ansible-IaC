@@ -2,3 +2,5 @@
 *.retry
 vault.yml
 .vault-pass
+.venv/
+.idea/
