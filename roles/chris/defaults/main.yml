@@ -91,7 +91,8 @@ chris_pacs_services: {}
 # defaults to "main2", where no worker listens, so images would never appear in ChRIS.
 chris_oxidicom_queue: pacs
 # The web UI's PACS page calls PFDCM straight from the browser, so it needs a Route.
-# PFDCM has no login: anyone who can reach the Route can query and pull from your PACS.
+# PFDCM has no login, and passes request values to a shell (see charts#45): anyone who can
+# reach the Route can query and pull from your PACS, and possibly run commands in its pod.
 # Fine on OpenShift Local; elsewhere put an authenticating proxy in front first.
 chris_pfdcm_route: false
 # Empty: chris-pfdcm.<apps domain>.
