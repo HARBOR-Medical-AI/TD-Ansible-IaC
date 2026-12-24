@@ -1,6 +1,8 @@
 ---
 cubeUrl: https://{{ chris_api_fqdn }}/api/v1/
-pfdcmUrl: {{ chris_ui_pfdcm_url }}
+# The UI appends /api/v1/... to this, so it must not end with a slash.
+pfdcmUrl: {{ (chris_ui_pfdcm_url or ('https://' ~ chris_pfdcm_fqdn if chris_pfdcm_route | bool else 'https://pfdcm.invalid'))
+             | regex_replace('/+$', '') | to_json }}
 replicaCount: {{ chris_ui_replicas }}
 image:
   tag: {{ chris_ui_image_tag | to_json }}

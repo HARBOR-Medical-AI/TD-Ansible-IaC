@@ -1,0 +1,88 @@
+---
+# The chart does not restart pods when their ConfigMaps or Secrets change, so a pod could
+# keep an old setting, such as PFDCM's address, until it happened to restart. Each
+# Deployment gets a hash of the configuration it reads; a new hash rolls it out.
+- name: Read the Deployments
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: Deployment
+    namespace: "{{ chris_namespace }}"
+  register: chris_deployments
+
+- name: Read the ConfigMaps
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: ConfigMap
+    namespace: "{{ chris_namespace }}"
+  register: chris_configmaps
+
+- name: Read the Secrets
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    namespace: "{{ chris_namespace }}"
+  register: chris_secrets
+  no_log: true
+
+- name: Work out which Deployments read changed configuration
+  ansible.builtin.set_fact:
+    chris_config_hashes: >-
+      {%- set data = {} -%}
+      {%- for o in chris_configmaps.resources -%}
+      {%- set cm = (o.data | default({}, true)) | combine(o.binaryData | default({}, true)) -%}
+      {%- set _ = data.update({'ConfigMap/' ~ o.metadata.name: cm}) -%}
+      {%- endfor -%}
+      {%- for o in chris_secrets.resources -%}
+      {%- set _ = data.update({'Secret/' ~ o.metadata.name: o.data | default({}, true)}) -%}
+      {%- endfor -%}
+      {%- set out = {} -%}
+      {%- for d in chris_deployments.resources -%}
+      {%- set spec = d.spec.template.spec -%}
+      {%- set refs = [] -%}
+      {%- for c in spec.initContainers | default([], true) + spec.containers -%}
+      {%- for e in c.envFrom | default([], true) -%}
+      {%- if e.configMapRef is defined -%}{%- set _ = refs.append('ConfigMap/' ~ e.configMapRef.name) -%}{%- endif -%}
+      {%- if e.secretRef is defined -%}{%- set _ = refs.append('Secret/' ~ e.secretRef.name) -%}{%- endif -%}
+      {%- endfor -%}
+      {%- for e in c.env | default([], true) -%}
+      {%- set f = e.valueFrom | default({}, true) -%}
+      {%- if f.configMapKeyRef is defined -%}{%- set _ = refs.append('ConfigMap/' ~ f.configMapKeyRef.name) -%}{%- endif -%}
+      {%- if f.secretKeyRef is defined -%}{%- set _ = refs.append('Secret/' ~ f.secretKeyRef.name) -%}{%- endif -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {%- for v in spec.volumes | default([], true) -%}
+      {%- if v.configMap is defined -%}{%- set _ = refs.append('ConfigMap/' ~ v.configMap.name) -%}{%- endif -%}
+      {%- if v.secret is defined -%}{%- set _ = refs.append('Secret/' ~ v.secret.secretName) -%}{%- endif -%}
+      {%- for p in (v.projected | default({}, true)).sources | default([], true) -%}
+      {%- if p.configMap is defined -%}{%- set _ = refs.append('ConfigMap/' ~ p.configMap.name) -%}{%- endif -%}
+      {%- if p.secret is defined -%}{%- set _ = refs.append('Secret/' ~ p.secret.name) -%}{%- endif -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {%- set ns = namespace(text='') -%}
+      {%- for r in refs | unique | sort -%}
+      {%- set ns.text = ns.text ~ r ~ '=' ~ (data[r] | default({}, true) | to_json(sort_keys=true)) ~ ';' -%}
+      {%- endfor -%}
+      {%- set _ = out.update({d.metadata.name: ns.text | hash('sha256')}) -%}
+      {%- endfor -%}
+      {{ out }}
+  no_log: true
+
+- name: Restart the Deployments whose configuration changed
+  kubernetes.core.k8s:
+    state: patched
+    api_version: apps/v1
+    kind: Deployment
+    name: "{{ item.key }}"
+    namespace: "{{ chris_namespace }}"
+    definition:
+      spec:
+        template:
+          metadata:
+            annotations: "{{ {chris_config_hash_annotation: item.value} }}"
+    wait: true
+    wait_timeout: 900
+  loop: "{{ chris_config_hashes | dict2items }}"
+  loop_control: {label: "{{ item.key }}"}
+  when: >-
+    ((chris_deployments.resources | selectattr('metadata.name', 'equalto', item.key) | first)
+     .spec.template.metadata.annotations | default({}, true)).get(chris_config_hash_annotation) != item.value

@@ -62,3 +62,44 @@ pfcon:
 pfdcm:
   enabled: {{ chris_pfdcm_enabled | bool | to_json }}
   imagePullSecrets: {{ pull | to_json }}
+  aet: {{ chris_pacs_aet | to_json }}
+  listener:
+    env:
+      - name: OXIDICOM_QUEUE_NAME
+        value: {{ chris_oxidicom_queue | to_json }}
+  additionalConfig:
+    pacs:
+      services: {{ chris_pacs_services | to_json }}
+
+{% if chris_pfdcm_enabled | bool and chris_orthanc_enabled | bool %}
+orthanc:
+  enabled: true
+  # Chart 1.2.0 points PFDCM at "<release>-orthanc-dicom", a Service that does not exist,
+  # under the name orthanc.config.dicomAet, which is not set. Both are supplied here.
+  fullnameOverride: {{ chris_release }}-orthanc-dicom
+  config:
+    Name: ChRIS test PACS
+    dicomAet: {{ chris_orthanc_aet | to_json }}
+    DicomAet: {{ chris_orthanc_aet | to_json }}
+    DicomModalities:
+      {{ chris_pacs_aet }}: [{{ chris_pacs_aet | to_json }}, "{{ chris_release }}-oxidicom", 11111]
+  # Without volumes Orthanc writes into its image, which OpenShift does not allow.
+  persistence:
+    index:
+      enabled: true
+      storageClass: {{ chris_block_storage_class | to_json }}
+      accessModes: [ReadWriteOnce]
+      size: {{ chris_orthanc_index_size }}
+    storage:
+      enabled: true
+      storageClass: {{ chris_block_storage_class | to_json }}
+      accessModes: [ReadWriteOnce]
+      size: {{ chris_orthanc_storage_size }}
+  route:
+    enabled: {{ chris_orthanc_route | bool | to_json }}
+    host: {{ chris_orthanc_fqdn }}
+    tls: {{ chris_route_tls | to_json }}
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+{% endif %}

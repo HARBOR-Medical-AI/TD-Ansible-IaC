@@ -77,8 +77,36 @@ chris_core_plugins:
 chris_extra_cors_origins: []
 # Accept traffic only from this namespace and the OpenShift router.
 chris_network_policy: true
-# PFDCM, the PACS bridge. Its API has no login of its own, so it is not given a Route.
+# --- PACS ---------------------------------------------------------------------
+# PFDCM queries a PACS on behalf of ChRIS, and oxidicom receives the images the PACS
+# sends back. PFDCM is reachable only from inside the namespace.
 chris_pfdcm_enabled: false
+# DICOM AE title of ChRIS: the PACS must know it, and send to it, under this name.
+chris_pacs_aet: ChRIS
+# PACS outside the cluster, keyed by the name shown in ChRIS, for example:
+#   MYPACS: {info: {aet: ChRIS, aet_listener: ChRIS, aec: MYPACS, serverIP: 10.1.2.3, serverPort: "104"}}
+# The PACS must also be able to reach oxidicom, which these playbooks do not expose.
+chris_pacs_services: {}
+# Celery queue CUBE reads PACS registrations from. CUBE 6.12 uses "pacs"; oxidicom 3.1
+# defaults to "main2", where no worker listens, so images would never appear in ChRIS.
+chris_oxidicom_queue: pacs
+# The web UI's PACS page calls PFDCM straight from the browser, so it needs a Route.
+# PFDCM has no login: anyone who can reach the Route can query and pull from your PACS.
+# Fine on OpenShift Local; elsewhere put an authenticating proxy in front first.
+chris_pfdcm_route: false
+# Empty: chris-pfdcm.<apps domain>.
+chris_pfdcm_host: ""
+# Orthanc, an open-source PACS, inside the cluster. For testing: it has no login.
+chris_orthanc_enabled: false
+# Name of the Orthanc PACS in ChRIS.
+chris_orthanc_aet: ORTHANC
+chris_orthanc_storage_size: 10Gi
+chris_orthanc_index_size: 1Gi
+# Give Orthanc's web interface a Route, for uploading test images. Anyone who can
+# reach the Route can read and change everything in it.
+chris_orthanc_route: false
+# Empty: chris-orthanc.<apps domain>.
+chris_orthanc_host: ""
 
 # --- Web UI -------------------------------------------------------------------
 chris_ui_enabled: true
@@ -87,12 +115,15 @@ chris_ui_chart_version: 1.0.0-alpha.2
 # Empty: the image the chart pins.
 chris_ui_image_tag: ""
 chris_ui_replicas: 2
-# Only needed for the UI's older PACS pages, which call PFDCM from the browser.
-chris_ui_pfdcm_url: https://pfdcm.invalid
+# Address of PFDCM for the UI's PACS page. Empty: the PFDCM Route, if there is one.
+chris_ui_pfdcm_url: ""
 
 # --- Verification -------------------------------------------------------------
 # Upload a file and run pl-dircopy on it: proves that plugin Jobs and storage work.
 chris_smoke_test: true
+# Put a generated image in Orthanc, then query and retrieve it through ChRIS.
+# Needs chris_orthanc_enabled and chris_orthanc_route.
+chris_pacs_smoke_test: true
 chris_verify_tls: true
 # Tries, ten seconds apart, before the API must answer through its Route.
 chris_verify_retries: 30

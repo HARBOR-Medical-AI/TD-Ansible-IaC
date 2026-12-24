@@ -31,6 +31,47 @@
             namespace: "{{ chris_namespace }}"
             annotations:
               haproxy.router.openshift.io/timeout: "{{ chris_route_timeout }}"
+
+    # Not the chart's own pfdcm.route: it makes two Routes for one host, one of them to a
+    # Service that does not exist.
+    - name: Give PFDCM a Route for the web UI
+      kubernetes.core.k8s:
+        state: "{{ 'present' if chris_pfdcm_enabled | bool and chris_pfdcm_route | bool else 'absent' }}"
+        definition:
+          apiVersion: route.openshift.io/v1
+          kind: Route
+          metadata:
+            name: "{{ chris_release }}-pfdcm-ui"
+            namespace: "{{ chris_namespace }}"
+            labels: "{{ chris_labels }}"
+            annotations:
+              haproxy.router.openshift.io/timeout: 5m
+          spec:
+            host: "{{ chris_pfdcm_fqdn }}"
+            to:
+              kind: Service
+              name: "{{ chris_release }}-chris-pfdcm"
+            port:
+              targetPort: http
+            tls: "{{ chris_route_tls }}"
+      no_log: "{{ chris_route_tls.key is defined }}"
+
+    # Orthanc locks its database, so a second pod cannot start beside the first. With the
+    # default rolling update a restart would hang; the chart has no setting for this.
+    - name: Stop the old Orthanc pod before starting a new one
+      kubernetes.core.k8s:
+        state: patched
+        merge_type: merge
+        api_version: apps/v1
+        kind: Deployment
+        name: "{{ chris_release }}-orthanc-dicom"
+        namespace: "{{ chris_namespace }}"
+        definition:
+          spec:
+            strategy:
+              type: Recreate
+              rollingUpdate: null
+      when: chris_pfdcm_enabled | bool and chris_orthanc_enabled | bool
   rescue:
     - name: Report which pods are not ready
       ansible.builtin.include_tasks: diagnose.yml

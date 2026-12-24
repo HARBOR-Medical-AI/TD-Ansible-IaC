@@ -9,6 +9,7 @@ chris_cluster_env: >-
 chris_storebase_claim: "{{ chris_release }}-storebase"
 chris_storebase_pv_name: "{{ chris_namespace }}-{{ chris_release }}-storebase"
 chris_storebase_prepared_annotation: chrisproject.org/storebase-prepared-for-uid
+chris_config_hash_annotation: chrisproject.org/config-hash
 chris_credentials_secret: "{{ chris_release }}-credentials"
 chris_pull_secret: "{{ chris_release }}-registry"
 chris_labels:

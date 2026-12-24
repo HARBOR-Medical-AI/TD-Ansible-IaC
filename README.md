@@ -13,8 +13,9 @@ It supports two kinds of cluster:
 
 The same playbooks serve both. Only the settings file (the *inventory*) differs.
 
-> **Status:** tested end to end on OpenShift Local 5.0.3 with Helm 4. The OCI path has been
-> tested against simulated OCI and Kubernetes APIs only; do its first run in a test compartment.
+> **Status:** tested end to end on OpenShift Local 5.0.3 with Helm 4: deployment, a plugin run,
+> and a PACS query and retrieve from Orthanc through PFDCM and oxidicom. The OCI path has been
+> tested against simulated APIs only; do its first run in a test compartment.
 
 ---
 
@@ -26,12 +27,13 @@ The same playbooks serve both. Only the settings file (the *inventory*) differs.
 4. [Path A: OpenShift Local on your computer](#4-path-a-openshift-local-on-your-computer)
 5. [Path B: OpenShift on OCI](#5-path-b-openshift-on-oci)
 6. [Use ChRIS](#6-use-chris)
-7. [Day-to-day operations](#7-day-to-day-operations)
-8. [Configuration reference](#8-configuration-reference)
-9. [Troubleshooting](#9-troubleshooting)
-10. [Known issues in the upstream chart](#10-known-issues-in-the-upstream-chart)
-11. [Before you put patient data on it](#11-before-you-put-patient-data-on-it)
-12. [Repository layout](#12-repository-layout)
+7. [PACS: PFDCM, oxidicom and Orthanc](#7-pacs-pfdcm-oxidicom-and-orthanc)
+8. [Day-to-day operations](#8-day-to-day-operations)
+9. [Configuration reference](#9-configuration-reference)
+10. [Troubleshooting](#10-troubleshooting)
+11. [Known issues in the upstream chart](#11-known-issues-in-the-upstream-chart)
+12. [Before you put patient data on it](#12-before-you-put-patient-data-on-it)
+13. [Repository layout](#13-repository-layout)
 
 ---
 
@@ -186,7 +188,7 @@ crc start --pull-secret-file ~/pull-secret.txt
 - The first `crc start` takes a while. It ends by printing the console address and the
   `kubeadmin` and `developer` passwords; `crc console --credentials` shows them again.
 
-If something fails here, see [Troubleshooting](#91-openshift-local).
+If something fails here, see [Troubleshooting](#101-openshift-local).
 
 ### 4.4 Connect to the cluster
 
@@ -204,10 +206,10 @@ oc get storageclass
 
 ### 4.5 Make the ChRIS addresses reachable
 
-`crc` resolves `*.apps-crc.testing` on most systems already. To be safe, add the two ChRIS names:
+`crc` resolves `*.apps-crc.testing` on most systems already. To be safe, add the ChRIS names:
 
 ```shell
-echo "127.0.0.1 chris-api.apps-crc.testing chris.apps-crc.testing" | sudo tee -a /etc/hosts
+echo "127.0.0.1 chris-api.apps-crc.testing chris.apps-crc.testing chris-orthanc.apps-crc.testing chris-pfdcm.apps-crc.testing" | sudo tee -a /etc/hosts
 ```
 
 ### 4.6 Deploy ChRIS
@@ -229,9 +231,10 @@ oc get pods -n chris -w
 ```
 
 `Init` and `ContainerCreating` for several minutes are normal. `ImagePullBackOff`,
-`CrashLoopBackOff` or `Error` are not; see [Troubleshooting](#9-troubleshooting).
+`CrashLoopBackOff` or `Error` are not; see [Troubleshooting](#10-troubleshooting).
 
-A successful run ends with `ChRIS ran a plugin end to end.` and prints the URLs. Continue with
+A successful run ends with `ChRIS ran a plugin end to end.` and `ChRIS retrieved an image from the
+PACS.`, then prints the URLs. Continue with
 [Use ChRIS](#6-use-chris).
 
 ---
@@ -329,7 +332,10 @@ Leave out `--ask-vault-pass` if you have no `vault.yml`. The run:
    a network security group opening the NFS ports;
 2. creates the namespace, NetworkPolicy, PersistentVolume and claim, and makes the volume writable;
 3. generates the credentials and installs both charts;
-4. checks the API and UI, uploads a file and runs `pl-dircopy` on it.
+4. restarts any pod whose configuration changed (the chart itself does not);
+5. checks the API and UI, uploads a file and runs `pl-dircopy` on it.
+
+PACS is off by default on OCI; see [section 7](#7-pacs-pfdcm-oxidicom-and-orthanc).
 
 ### 5.5 Hostnames and certificates
 
@@ -379,7 +385,95 @@ curl -k -u chris:<password> -H 'Accept: application/json' https://chris-api.apps
 
 ---
 
-## 7. Day-to-day operations
+## 7. PACS: PFDCM, oxidicom and Orthanc
+
+ChRIS can search a hospital PACS and pull studies into its own storage. Three parts do this:
+
+| Part | Role |
+|---|---|
+| **PFDCM** | Receives queries from ChRIS and the web UI, and sends DICOM C-FIND and C-MOVE requests to the PACS |
+| **oxidicom** | DICOM receiver (AE title `ChRIS`, port 11111). The PACS sends the images here, and oxidicom writes them into ChRIS's storage |
+| **Orthanc** | An open-source PACS, deployed in the cluster for testing |
+
+```
+ ChRIS UI ──> CUBE ──> PFDCM ──C-FIND / C-MOVE──> PACS (Orthanc)
+                                                     │ C-STORE
+               CUBE <── oxidicom <───────────────────┘
+```
+
+### 7.1 Turn it on
+
+The OpenShift Local inventory already has all three on. Elsewhere, set:
+
+```yaml
+chris_pfdcm_enabled: true      # PFDCM and oxidicom
+chris_orthanc_enabled: true    # Orthanc test PACS, needs PFDCM
+chris_orthanc_route: true      # Orthanc's web interface on a Route, for uploading test images
+chris_pfdcm_route: true        # PFDCM on a Route: the web UI's PACS page calls it from the browser
+```
+
+The web UI's PACS page talks to PFDCM **directly from your browser**, so without
+`chris_pfdcm_route` that page cannot work. On OpenShift Local open
+`https://chris-pfdcm.apps-crc.testing/docs` once and accept the certificate warning, as for the API.
+
+Then run `site.yml` as usual. It finishes with a PACS test: it creates a small generated image in
+Orthanc, queries for it through ChRIS, retrieves it, checks that the series arrived, and deletes it
+again. Success ends with `ChRIS retrieved an image from the PACS.`
+
+### 7.2 Try it by hand
+
+1. **Add test images to Orthanc.** On OpenShift Local open `https://chris-orthanc.apps-crc.testing/ui/app/`
+   (add `chris-orthanc.apps-crc.testing` to `/etc/hosts` as in step 4.5), click **Upload**, and drop in
+   DICOM files. Use anonymised public data only, for example from
+   [The Cancer Imaging Archive](https://www.cancerimagingarchive.net/).
+2. **Query and retrieve in ChRIS.** Open the web UI, go to **PACS**, choose **ORTHANC**, search by
+   patient ID, name or accession number, and click **Pull**.
+3. The retrieved series appear under `SERVICES/PACS/ORTHANC` in the ChRIS file library, ready to
+   use as input to plugins and pipelines.
+
+Without a Route, reach Orthanc with a port-forward instead:
+
+```shell
+oc port-forward -n chris svc/chris-orthanc-dicom 8042:8042
+# then open http://localhost:8042/ui/app/
+```
+
+### 7.3 Connect a real PACS
+
+Add it to `chris_pacs_services`. The key is the name ChRIS shows:
+
+```yaml
+chris_pacs_services:
+  HOSPITAL:
+    info:
+      aet: ChRIS             # ChRIS's AE title (chris_pacs_aet)
+      aet_listener: ChRIS    # where the PACS sends images
+      aec: HOSPITALPACS      # the PACS's own AE title
+      serverIP: 10.1.2.3
+      serverPort: "104"
+```
+
+The PACS administrator must also register ChRIS as a destination: AE title `ChRIS`, at an address
+and port where oxidicom is reachable. **These playbooks do not expose oxidicom outside the cluster.**
+You need a Service of type `LoadBalancer` or `NodePort` for `chris-oxidicom` (port 11111), a
+NetworkPolicy exception that admits only the PACS's address, and firewall rules on both sides.
+Agree these with your security team before connecting to a clinical PACS.
+
+### 7.4 Notes
+
+- Orthanc has **no login** here. Anyone who can reach its Route can read, change and delete images.
+  Keep `chris_orthanc_route` off outside OpenShift Local, and never load real patient data into it.
+- Orthanc's images live on their own volumes (`chris_orthanc_storage_size`, default 10 Gi). Turning
+  `chris_orthanc_enabled` off later deletes them.
+- PFDCM has **no login**. With `chris_pfdcm_route`, anyone who can reach that address can query
+  your PACS and pull studies into ChRIS. Keep it off outside OpenShift Local until an
+  authenticating proxy (for example OpenShift's OAuth proxy) sits in front of it.
+- The playbook creates the PFDCM Route itself (`chris-pfdcm-ui`). The chart's `pfdcm.route` makes
+  two Routes for one address, one of them to a Service that does not exist.
+
+---
+
+## 8. Day-to-day operations
 
 All commands assume the virtual environment is active and `KUBECONFIG` is set.
 Replace `<inv>` with `crc` or `oci`.
@@ -394,11 +488,12 @@ Replace `<inv>` with `crc` or `oci`.
 | Watch the pods | `oc get pods -n chris -w` |
 | Logs of the API | `oc logs -n chris deploy/chris-server` |
 | Logs of pfcon (plugin jobs) | `oc logs -n chris deploy/chris-pfcon` |
+| Logs of the PACS parts | `oc logs -n chris deploy/chris-chris-pfdcm`, `deploy/chris-oxidicom`, `deploy/chris-orthanc-dicom` |
 
 `site.yml` is safe to run again: a second run changes nothing unless settings changed.
 
 **Upgrading ChRIS:** change `chris_chart_version` and run `site.yml`. An upgrade migrates the
-database, so back up first ([section 11](#11-before-you-put-patient-data-on-it)).
+database, so back up first ([section 12](#12-before-you-put-patient-data-on-it)).
 
 **OpenShift Local:**
 
@@ -415,7 +510,7 @@ ChRIS is only reachable while `crc` runs, and only from your computer.
 
 ---
 
-## 8. Configuration reference
+## 9. Configuration reference
 
 Every option, with its default and an explanation, is in:
 
@@ -438,6 +533,12 @@ Set options in your inventory (`inventories/<inv>/group_vars/all/main.yml`) or o
 | `chris_allow_signup` | `false` | Let anyone create an account |
 | `chris_core_plugins` | plugins 45, 169, 168 | Core plugins from cube.chrisproject.org |
 | `chris_ui_enabled` | `true` | Deploy the web UI |
+| `chris_pfdcm_enabled` | `false` (`true` on OpenShift Local) | PFDCM and the oxidicom DICOM receiver |
+| `chris_pfdcm_route` | `false` (`true` on OpenShift Local) | PFDCM Route, needed by the UI's PACS page |
+| `chris_orthanc_enabled` | `false` (`true` on OpenShift Local) | Orthanc test PACS |
+| `chris_orthanc_route` | `false` (`true` on OpenShift Local) | Web interface for Orthanc |
+| `chris_pacs_services` | `{}` | PACS outside the cluster |
+| `chris_pacs_smoke_test` | `true` | Retrieve a test image at the end, when Orthanc has a Route |
 | `chris_smoke_test` | `true` | Run `pl-dircopy` at the end |
 | `chris_extra_values` | `{}` | Any other value of the upstream chart |
 | `oci_fss_extra_client_cidrs` | `[]` | Worker subnets besides the mount target's |
@@ -463,9 +564,9 @@ chris_storebase_pv_source:
 
 ---
 
-## 9. Troubleshooting
+## 10. Troubleshooting
 
-### 9.1 OpenShift Local
+### 10.1 OpenShift Local
 
 | Symptom | Fix |
 |---|---|
@@ -476,7 +577,7 @@ chris_storebase_pv_source:
 | Old `oc` gives odd errors | Run `eval $(crc oc-env)` to use the version that matches the cluster. |
 | Downloads fail or hang | If you are behind a proxy or VPN, set `crc config set http-proxy` and `https-proxy`. |
 
-### 9.2 Deployment
+### 10.2 Deployment
 
 | Symptom | Fix |
 |---|---|
@@ -490,7 +591,19 @@ chris_storebase_pv_source:
 | Certificate error during verification | Set `chris_verify_ca_file` to the CA of your Routes. |
 | Pods stuck in `Pending` | Not enough CPU or memory: `oc describe pod -n chris <pod>`. On OpenShift Local, give `crc` more resources. |
 
-### 9.3 Plugins
+### 10.3 PACS
+
+| Symptom | Fix |
+|---|---|
+| UI's PACS page calls `https://pfdcm.invalid` | Turn on `chris_pfdcm_route` and run `site.yml`. |
+| UI's PACS page fails with a network or certificate error | Open `https://chris-pfdcm.<apps domain>/docs` in the browser once and accept the certificate. |
+| ORTHANC missing from the PACS page | `oc logs -n chris deploy/chris-chris-pfdcm`; check that `chris_pfdcm_enabled` is on. |
+| `500 Internal Server Error` on the PACS page | CUBE cannot reach PFDCM. If PACS was turned on after the first install with an older copy of these playbooks, CUBE still has the old address: `oc rollout restart deployment -n chris`. |
+| The query fails | PFDCM cannot reach the PACS: check `serverIP`, `serverPort` and `aec`. |
+| The query works but nothing arrives | Check Orthanc's jobs (`curl -k https://chris-orthanc.apps-crc.testing/jobs?expand`). A failed store job means the PACS cannot send to oxidicom: check its destination entry for AE title `ChRIS`. A successful one means oxidicom got the images: check that it has `OXIDICOM_QUEUE_NAME=pacs` (`oc set env -n chris deploy/chris-oxidicom --list`). oxidicom logs only warnings. |
+| Orthanc pod in `CrashLoopBackOff` | Two Orthanc pods means a rolling restart is stuck: Orthanc locks its database. Run `site.yml`, which sets the `Recreate` strategy, or `oc patch deployment chris-orthanc-dicom -n chris --type merge -p '{"spec":{"strategy":{"type":"Recreate","rollingUpdate":null}}}'`. With one pod, check `oc logs -n chris deploy/chris-orthanc-dicom` and `oc get pvc -n chris`. |
+
+### 10.4 Plugins
 
 If the final test fails, or plugins don't run from the UI:
 
@@ -502,9 +615,9 @@ oc get events -n chris --sort-by=.lastTimestamp | tail -20
 
 ---
 
-## 10. Known issues in the upstream chart
+## 11. Known issues in the upstream chart
 
-The playbooks work around two bugs in `chris` chart 1.2.0. Remove the workarounds once fixed upstream.
+The playbooks work around four bugs in `chris` chart 1.2.0. Remove the workarounds once fixed upstream.
 
 1. **Duplicate environment variables.** The `create-incluster-cr` init container lists `PFCON_USER`
    and `PFCON_PASSWORD` twice. Helm 4's server-side apply rejects this, so the playbook passes
@@ -513,24 +626,36 @@ The playbooks work around two bugs in `chris` chart 1.2.0. Remove the workaround
    cube.chrisproject.org, which are now `pl-dymap`, `pl-shexec` and `pl-freesurfer`. The playbook
    overrides them with `pl-dircopy` (45), `pl-tsdircopy` (169) and `pl-topologicalcopy` (168).
    Deployments made before this fix also have those three unrelated plugins; they are harmless.
+3. **PFDCM points at a non-existent Orthanc.** With Orthanc enabled, the chart names the PACS after
+   the unset value `orthanc.config.dicomAet` and gives the address `<release>-orthanc-dicom`, which no
+   Service has. The playbook sets that value and renames Orthanc to match
+   (`roles/chris/templates/chris-values.yml.j2`). It also gives Orthanc volumes, without which it
+   would try to write into its image, and the `Recreate` update strategy, without which a restart
+   hangs because the new pod cannot open the database the old one holds.
+
+4. **oxidicom sends registrations to a queue nobody reads.** oxidicom 3.1.0 queues PACS series
+   for registration on `main2`, but CUBE 6.12.0 reads them from `pacs`. Images arrive and are
+   stored, yet never appear in ChRIS. The playbook sets `OXIDICOM_QUEUE_NAME` to `pacs`
+   (`chris_oxidicom_queue`).
 
 Also note that the web UI chart is an alpha release, and PostgreSQL, RabbitMQ and NATS use
 `bitnamilegacy` images pinned by the chart, which no longer receive updates.
 
-## 11. Before you put patient data on it
+## 12. Before you put patient data on it
 
 - **OpenShift Local is for testing only.** Never put patient data on it.
 - **Backups are not included.** Schedule `pg_dump` of the database and File Storage snapshots, and
   take both before upgrading.
 - **NFS traffic is not encrypted** between the workers and the mount target.
-- **PFDCM, the PACS bridge, is off.** Its API has no login of its own, so it is not given a Route.
-  Its DICOM listener needs its own exposure and a NetworkPolicy exception for your PACS.
+- **PACS access needs a security review.** PFDCM has no login, so it stays inside the namespace.
+  Exposing oxidicom to a clinical PACS needs a NetworkPolicy exception and firewall rules
+  ([section 7.3](#73-connect-a-real-pacs)). Never use the Orthanc test PACS for real data.
 - **Use an external, maintained database** for production instead of the `bitnamilegacy` image
   (`postgresql.enabled: false` and `postgresSecret` through `chris_extra_values`).
 - Follow your organization's rules for PHI: access control, audit logging, encryption and network
   isolation of the cluster.
 
-## 12. Repository layout
+## 13. Repository layout
 
 ```
 .
@@ -548,7 +673,7 @@ Also note that the web UI chart is an alpha release, and PostgreSQL, RabbitMQ an
     ├── oci_fss/                 OCI File Storage, mount target, export, security group
     └── chris/
         ├── defaults/main.yml    Every option, documented
-        ├── tasks/               preflight, namespace, storage, credentials, backend, ui, verify, smoke, absent
+        ├── tasks/               preflight, namespace, storage, credentials, backend, ui, verify, smoke, pacs, absent
         └── templates/           Helm values, PersistentVolume, NetworkPolicy, storage preparation Job
 ```
 

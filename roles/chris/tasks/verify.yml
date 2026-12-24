@@ -11,6 +11,14 @@
       register: chris_verify_secret
       no_log: true
 
+    - name: Check that ChRIS is installed
+      ansible.builtin.assert:
+        that: chris_verify_secret.resources | length > 0
+        fail_msg: >-
+          The Secret {{ chris_credentials_secret }} is missing from namespace {{ chris_namespace }},
+          so ChRIS is not installed on this cluster. Run playbooks/site.yml first.
+        quiet: true
+
     - name: Read the cluster's ingress CA
       kubernetes.core.k8s_info:
         api_version: v1
@@ -111,6 +119,32 @@
       ansible.builtin.include_tasks: smoke.yml
       when: chris_smoke_test | bool
 
+    - name: Check that the web UI can reach PFDCM
+      ansible.builtin.uri:
+        url: "https://{{ chris_pfdcm_fqdn }}/api/v1/PACSservice/list/"
+        force_basic_auth: false
+        url_username: "{{ omit }}"
+        url_password: "{{ omit }}"
+        headers:
+          Accept: application/json
+          Origin: "https://{{ chris_ui_fqdn }}"
+      register: chris_pfdcm_list
+      until: chris_pfdcm_list.status == 200
+      retries: 12
+      delay: 5
+      failed_when: >-
+        chris_pfdcm_list.status != 200
+        or (chris_orthanc_enabled | bool and chris_orthanc_aet not in chris_pfdcm_list.json | default([]))
+      when: chris_pfdcm_enabled | bool and chris_pfdcm_route | bool
+
+    - name: Retrieve an image from the PACS
+      ansible.builtin.include_tasks: pacs.yml
+      when:
+        - chris_pacs_smoke_test | bool
+        - chris_pfdcm_enabled | bool
+        - chris_orthanc_enabled | bool
+        - chris_orthanc_route | bool
+
   always:
     - name: Remove the temporary CA bundle
       ansible.builtin.file:
@@ -124,6 +158,12 @@
     msg:
       - "Web UI: {{ 'https://' ~ chris_ui_fqdn if chris_ui_enabled | bool else 'not deployed' }}"
       - "API:    https://{{ chris_api_fqdn }}/api/v1/"
+      - >-
+        PFDCM:  {{ 'https://' ~ chris_pfdcm_fqdn ~ '/docs'
+        if chris_pfdcm_enabled | bool and chris_pfdcm_route | bool else 'not exposed' }}
+      - >-
+        Orthanc: {{ 'https://' ~ chris_orthanc_fqdn ~ '/ui/app/'
+        if chris_orthanc_enabled | bool and chris_orthanc_route | bool else 'not exposed' }}
       - "User:   chris"
       - >-
         Password: oc get secret -n {{ chris_namespace }} {{ chris_credentials_secret }}

@@ -24,6 +24,14 @@
   when: chris_ui_enabled | bool
   tags: [ui]
 
+- name: Restart pods whose configuration changed
+  ansible.builtin.include_tasks:
+    file: restart_changed.yml
+    apply:
+      environment: "{{ chris_cluster_env }}"
+      tags: [backend, ui]
+  tags: [backend, ui]
+
 - name: Verify the deployment
   ansible.builtin.import_tasks: verify.yml
   tags: [verify]

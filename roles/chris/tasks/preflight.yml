@@ -6,7 +6,12 @@
       - chris_release is match('^[a-z]([-a-z0-9]{0,28}[a-z0-9])?$')
       - chris_ui_release != chris_release
       - "'chris' in chris_release"
+      - chris_pfdcm_enabled | bool or not chris_orthanc_enabled | bool
+      - chris_pfdcm_enabled | bool or not chris_pfdcm_route | bool
+      - chris_pacs_aet is match('^[A-Za-z0-9_]{1,16}$')
+      - chris_orthanc_aet is match('^[A-Za-z0-9_]{1,16}$')
     fail_msg: >-
+      chris_orthanc_enabled needs chris_pfdcm_enabled, AE titles are up to 16 letters, digits or _.
       chris_namespace and chris_release must be valid Kubernetes names, chris_release must
       contain "chris" (the chart's Service names depend on it) and differ from chris_ui_release.
     quiet: true
@@ -50,6 +55,8 @@
   ansible.builtin.set_fact:
     chris_api_fqdn: "{{ chris_api_host or 'chris-api.' ~ chris_apps_domain }}"
     chris_ui_fqdn: "{{ chris_ui_host or 'chris.' ~ chris_apps_domain }}"
+    chris_orthanc_fqdn: "{{ chris_orthanc_host or 'chris-orthanc.' ~ chris_apps_domain }}"
+    chris_pfdcm_fqdn: "{{ chris_pfdcm_host or 'chris-pfdcm.' ~ chris_apps_domain }}"
   vars:
     chris_apps_domain: "{{ chris_cluster_ingress.resources[0].spec.domain }}"
 

@@ -40,3 +40,16 @@ chris_extra_values:
   pfcon:
     pfcon:
       resources: {requests: {cpu: 100m}}
+  pfdcm:
+    resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {cpu: 500m, memory: 1Gi}}
+    listener:
+      resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 250m, memory: 256Mi}}
+
+# PACS: PFDCM, oxidicom and Orthanc as a test PACS, with Orthanc's web interface on
+# https://chris-orthanc.apps-crc.testing for uploading images. None of these have a login.
+chris_pfdcm_enabled: true
+chris_orthanc_enabled: true
+chris_orthanc_route: true
+# The web UI's PACS page talks to PFDCM from the browser: https://chris-pfdcm.apps-crc.testing
+chris_pfdcm_route: true
+chris_orthanc_storage_size: 5Gi
